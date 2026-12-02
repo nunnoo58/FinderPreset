@@ -80,6 +80,12 @@ struct ContentView: View {
         }
         .alert(L("Finder 오류", "Finder Error"), isPresented: .constant(errorMessage != nil)) {
             Button(L("확인", "OK")) { errorMessage = nil }
+            if let message = errorMessage, FinderScript.isUnexpected(message) {
+                Button(L("GitHub에 보고", "Report on GitHub")) {
+                    Dialogs.reportOnGitHub(message)
+                    errorMessage = nil
+                }
+            }
         } message: {
             Text(errorMessage ?? "")
         }

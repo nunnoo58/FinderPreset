@@ -11,9 +11,12 @@ A macOS app that saves Finder folder view settings as presets and applies them s
 - Tested on: MacBook Pro 14 (M5, macOS 27.2)
 - The app is not notarized by Apple, so a warning appears on first launch. See [First launch](#2-first-launch).
 
-## Latest version: v1.3.0
+## Latest version: v1.4.0
 
-- Added "Match Parent Folder" to the right-click menu, which makes the folder's view settings the same as its parent folder's
+- Added "Go to Enclosing Folder" to the right-click menu, which moves the window you are viewing to its parent folder
+- Added a progress window when applying to multiple folders. It shows progress and time remaining, and Cancel stops after the current folder
+- Changed the confirmation to appear when the estimated time exceeds 1 minute (10 seconds per folder, from 7 folders). It now also appears when applying to several selected folders
+- Added an error code and a "Report on GitHub" button for unexpected errors. The button opens a new issue page filled in with the app version, macOS version, and error message
 
 See [CHANGELOG.en.md](CHANGELOG.en.md) for earlier versions, and get the app from the [latest release](https://github.com/nunnoo58/FinderPreset/releases/latest).
 
@@ -98,13 +101,16 @@ Only the app (FinderPresets) needs permissions.
 | Apply to a specific folder | Right-click the folder → View Presets → choose a preset |
 | Apply to subfolders too | Right-click → View Presets → Apply to Subfolders → choose a preset |
 | Match the parent folder | Right-click → View Presets → Match Parent Folder |
+| Go to the enclosing folder | Right-click → Go to Enclosing Folder |
 | Save the current view | Right-click → View Presets → Save Current View as Preset… |
 | Edit presets | Right-click → View Presets → Edit Presets…, or open the app |
 
 - Right-clicking a file applies the preset to the folder that contains it.
 - When you choose an item from the right-click menu, the app launches without a window, applies the preset, and quits when done.
-- Applying to subfolders copies the settings once to the subfolders that exist at that moment. Folders created later and later changes to the parent are not followed. If there are more than 20 targets, a confirmation appears first.
+- Applying to subfolders copies the settings once to the subfolders that exist at that moment. Folders created later and later changes to the parent are not followed.
+- If there are 7 or more folders to apply to, a confirmation showing the estimated time (10 seconds per folder) appears first. While applying to multiple folders, a progress window shows the time remaining, and Cancel stops after the current folder.
 - Match Parent Folder reads the parent folder's view settings and applies them to the folder as they are. Nothing is saved to the preset list.
+- Go to Enclosing Folder moves the window you are viewing to its parent folder in place. On the desktop, it opens the parent folder in a new window.
 - In the app, "Apply to Current Window", "Import from Current Window", and "New Preset from Current Finder Window" work on the frontmost Finder window.
 
 ## How it works
@@ -122,13 +128,14 @@ Only the app (FinderPresets) needs permissions.
 - If the macOS language is neither Korean nor English, the Sort By menu cannot be found and applying fails.
 - Because the app launches briefly when you apply from the right-click menu, macOS may show a "Background app running" notification.
 - While applying, the target folder window comes to the front and the View Options window appears briefly. Using Finder during this time may apply settings to a different window.
-- Each folder takes 3–6 seconds. Many subfolders take correspondingly longer.
+- Each folder takes about 5 seconds. A folder handled for the first time, or one whose view style changes, is applied twice and takes about 10 seconds. Changing the view style of 20 folders takes about 3 minutes.
+- If the display turns off while applying, the View Options window cannot be found and applying fails.
 - Sort direction follows Finder's default: dates and sizes from largest, names in alphabetical order.
 - List view column visibility and background color are not supported.
 
 ## Testing
 
-Results checked on a MacBook Pro 14 (M5, macOS 27.2) with v1.0–1.3.0. Applying and reading settings were checked by running the same code as the app from the command line, and the right-click menu and app buttons were checked by actually clicking them.
+Results checked on a MacBook Pro 14 (M5, macOS 27.2) with v1.0–1.4.0. Applying and reading settings were checked by running the same code as the app from the command line, and the right-click menu and app buttons were checked by actually clicking them.
 
 ### Done
 
@@ -158,6 +165,11 @@ Results checked on a MacBook Pro 14 (M5, macOS 27.2) with v1.0–1.3.0. Applying
 - [x] With the app window open, applying or saving from the right-click menu keeps the window open and the app running (v1.1.1)
 - [x] With only the app window closed, "Edit Presets…" makes the running app show its window again (v1.1.1)
 - [x] Right-clicking empty space in a subfolder window in icon view and choosing "Match Parent Folder" changes it to the parent's list view and Date Modified sorting. Targeting a file changes the folder that contains it (v1.3.0)
+- [x] Right-clicking empty space in the window of a Korean-named folder created in Finder and choosing "Go to Enclosing Folder" moves the same window to the parent folder without opening a new one, and the app quits (v1.4.0)
+- [x] Applying to 3 folders shows the progress window without a confirmation and applies to all 3 (v1.4.0)
+- [x] Applying to 8 folders shows an "Apply to 8 folders? … about 1 min 20 sec" confirmation, and Cancel during progress stops after the current folder (v1.4.0)
+- [x] Errors that end with a guidance message, such as going up from the top of a disk, have no report button; an unexpected error, such as applying to a missing folder, shows an error code and a "Report on GitHub" button. The button opens a new issue page filled in with the app version, macOS version, and error message (v1.4.0)
+- [x] Reapplying the same view to 20 folders takes about 93 seconds; changing the view style takes about 192 seconds (display on, median) (v1.4.0)
 
 ## License and disclaimer
 
@@ -169,4 +181,4 @@ This software is provided "as is," without warranty of any kind. The author is n
 
 ## Contributing
 
-This repository does not accept pull requests. Please report bugs or send suggestions via [Issues](../../issues).
+This repository does not accept pull requests. Please report bugs or send suggestions via [Issues](../../issues). If an unexpected error occurs, you can report it right away with "Report on GitHub" in the error window.

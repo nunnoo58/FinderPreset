@@ -11,7 +11,45 @@ enum FinderScript {
         let calls = paths.isEmpty
             ? [frontTarget, "applyPreset(t)"]
             : paths.map { "applyPreset((POSIX file \(quoted($0))) as alias)" }
-        return run(helpers + applyHandler(preset) + calls.joined(separator: "\n")).error
+        return run(helpers + applyHandler(preset) + calls.joined(separator: "\n"), op: "AP").error
+    }
+
+    /// 그 폴더를 보여 주는 Finder 창을 상위 폴더로 옮긴다. 그런 창이 없으면(데스크탑을 우클릭한 경우) 상위 폴더를 새 창으로 연다.
+    static func goUp(from path: String) -> String? {
+        // 한글 경로는 Finder 확장이 넘긴 값과 창 경로의 유니코드 정규화(NFD/NFC)가 달라 AppleScript에서 비교하면 어긋난다.
+        // 창 경로를 받아 와 정규화한 뒤 Swift에서 비교한다.
+        let listed = run("""
+        tell application "Finder"
+            set out to {}
+            repeat with i from 1 to count of Finder windows
+                try
+                    set end of out to POSIX path of ((target of Finder window i) as alias)
+                on error
+                    set end of out to ""
+                end try
+            end repeat
+            return out
+        end tell
+        """, op: "UP")
+        if let error = listed.error { return error }
+        func normalized(_ p: String) -> String {
+            let s = p.precomposedStringWithCanonicalMapping
+            return s.count > 1 && s.hasSuffix("/") ? String(s.dropLast()) : s
+        }
+        let windows = (0..<(listed.descriptor?.numberOfItems ?? 0)).map { listed.descriptor?.atIndex($0 + 1)?.stringValue ?? "" }
+        let index = windows.firstIndex { normalized($0) == normalized(path) }.map { $0 + 1 } ?? 0
+        return run("""
+        set f to (POSIX file \(quoted(path))) as alias
+        tell application "Finder"
+            if class of item (f as text) is disk then error "\(L("디스크 맨 위 폴더에는 상위 폴더가 없습니다.", "The top folder of a disk has no parent folder."))" number \(expectedError)
+            set p to container of item (f as text)
+            if \(index) > 0 then
+                set target of Finder window \(index) to p
+            else
+                open p
+            end if
+        end tell
+        """, op: "UP").error
     }
 
     /// path(파일이면 그 파일이 든 폴더)와 그 상위 폴더의 경로를 돌려준다. 앱은 샌드박스 안이라 항목 종류를 Finder에 묻는다.
@@ -19,16 +57,16 @@ enum FinderScript {
         let source = helpers + """
         set f to folderOf((POSIX file \(quoted(path))) as alias)
         tell application "Finder"
-            if class of item (f as text) is disk then error "\(L("디스크 맨 위 폴더에는 상위 폴더가 없습니다.", "The top folder of a disk has no parent folder."))"
+            if class of item (f as text) is disk then error "\(L("디스크 맨 위 폴더에는 상위 폴더가 없습니다.", "The top folder of a disk has no parent folder."))" number \(expectedError)
             set p to (container of item (f as text)) as alias
         end tell
         return {POSIX path of f, POSIX path of p}
         """
-        let result = run(source)
+        let result = run(source, op: "MP")
         if let error = result.error { return .failure(ScriptError(message: error)) }
         guard let d = result.descriptor, d.numberOfItems == 2,
               let folder = d.atIndex(1)?.stringValue, let parent = d.atIndex(2)?.stringValue
-        else { return .failure(ScriptError(message: L("상위 폴더를 찾지 못했습니다.", "Couldn't find the parent folder."))) }
+        else { return .failure(ScriptError(message: unexpected(L("상위 폴더를 찾지 못했습니다.", "Couldn't find the parent folder."), code: "MP/RESULT"))) }
         return .success((folder, parent))
     }
 
@@ -38,10 +76,10 @@ enum FinderScript {
         if let error = requireAccessibility() { return .failure(ScriptError(message: error)) }
         let call = path.map { "return readPreset((POSIX file \(quoted($0))) as alias)" }
             ?? frontTarget + "\nreturn readPreset(t)"
-        let result = run(helpers + readHandler + call)
+        let result = run(helpers + readHandler + call, op: "RD")
         if let error = result.error { return .failure(ScriptError(message: error)) }
         guard let d = result.descriptor, d.numberOfItems >= 17 else {
-            return .failure(ScriptError(message: L("Finder 창 설정을 읽지 못했습니다.", "Couldn't read the Finder window settings.")))
+            return .failure(ScriptError(message: unexpected(L("Finder 창 설정을 읽지 못했습니다.", "Couldn't read the Finder window settings."), code: "RD/RESULT")))
         }
         func string(_ i: Int) -> String { d.atIndex(i)?.stringValue ?? "" }
         func int(_ i: Int) -> Int { Int(d.atIndex(i)?.int32Value ?? 0) }
@@ -89,7 +127,7 @@ enum FinderScript {
         \(calls.joined(separator: "\n"))
         return out
         """
-        let result = run(source)
+        let result = run(source, op: "SF")
         if let error = result.error { return .failure(ScriptError(message: error)) }
         guard let d = result.descriptor else { return .success([]) }
         var found: [String] = []
@@ -120,11 +158,11 @@ enum FinderScript {
     // 창이 없거나 최근 항목처럼 폴더가 아닌 곳을 보여 주면 AppleScript 원문 대신 이유를 알려 준다
     private static var frontTarget: String { """
     tell application "Finder"
-        if (count Finder windows) is 0 then error "\(L("열린 Finder 창이 없습니다. 폴더를 Finder 창으로 연 뒤 다시 시도해 주세요.", "No Finder window is open. Open a folder in a Finder window and try again."))"
+        if (count Finder windows) is 0 then error "\(L("열린 Finder 창이 없습니다. 폴더를 Finder 창으로 연 뒤 다시 시도해 주세요.", "No Finder window is open. Open a folder in a Finder window and try again."))" number \(expectedError)
         try
             set t to (target of Finder window 1) as alias
         on error
-            error "\(L("맨 앞 Finder 창이 폴더를 보여 주고 있지 않습니다. 최근 항목, AirDrop 같은 곳이 아닌 폴더를 열어 주세요.", "The frontmost Finder window isn't showing a folder. Open a folder instead of a location like Recents or AirDrop."))"
+            error "\(L("맨 앞 Finder 창이 폴더를 보여 주고 있지 않습니다. 최근 항목, AirDrop 같은 곳이 아닌 폴더를 열어 주세요.", "The frontmost Finder window isn't showing a folder. Open a folder instead of a location like Recents or AirDrop."))" number \(expectedError)
         end try
     end tell
     """ }
@@ -178,7 +216,7 @@ enum FinderScript {
                 if exists menu item (contents of n) of vm then return menu 1 of menu item (contents of n) of vm
             end repeat
         end tell
-        error "\(L("Finder 보기 메뉴에서 정렬 항목을 찾지 못했습니다. macOS 언어가 한국어나 영어인지 확인하세요.", "Couldn't find Sort By in Finder's View menu. Make sure the macOS language is Korean or English."))"
+        error "\(L("Finder 보기 메뉴에서 정렬 항목을 찾지 못했습니다. macOS 언어가 한국어나 영어인지 확인하세요.", "Couldn't find Sort By in Finder's View menu. Make sure the macOS language is Korean or English."))" number \(expectedError)
     end sortMenu
 
     on clickFirst(m, names)
@@ -338,11 +376,38 @@ enum FinderScript {
         "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
     }
 
-    private static func run(_ source: String) -> (descriptor: NSAppleEventDescriptor?, error: String?) {
+    // MARK: - 오류
+
+    /// 스크립트에서 안내 문구로 일부러 낸 오류의 번호. 이 번호가 아닌 오류는 예기치 않은 오류로 보고 오류 코드를 붙인다.
+    private static let expectedError = 9000
+    private static var codeLabel: String { L("오류 코드", "Error code") + ": FP-" }
+
+    /// 예기치 않은 오류에 오류 코드를 붙인다. 코드는 작업(AP 적용, RD 읽기, MP 상위 폴더와 일치, UP 상위 폴더로 이동,
+    /// SF 하위 폴더 찾기) / AppleScript 오류 번호 / 오류가 난 스크립트 줄 번호이다.
+    static func unexpected(_ message: String, code: String) -> String {
+        message + "\n\n" + codeLabel + code
+    }
+
+    /// 오류 코드가 붙은 예기치 않은 오류인지. 이때만 GitHub에 보고 버튼을 띄운다.
+    static func isUnexpected(_ message: String) -> Bool {
+        message.contains(codeLabel)
+    }
+
+    private static func run(_ source: String, op: String) -> (descriptor: NSAppleEventDescriptor?, error: String?) {
         var info: NSDictionary?
-        guard let script = NSAppleScript(source: source) else { return (nil, L("스크립트를 만들지 못했습니다.", "Couldn't create the script.")) }
+        guard let script = NSAppleScript(source: source) else {
+            return (nil, unexpected(L("스크립트를 만들지 못했습니다.", "Couldn't create the script."), code: "\(op)/INIT"))
+        }
         let result = script.executeAndReturnError(&info)
-        if let info { return (nil, info[NSAppleScript.errorMessage] as? String ?? "\(info)") }
-        return (result, nil)
+        guard let info else { return (result, nil) }
+        let message = info[NSAppleScript.errorMessage] as? String ?? "\(info)"
+        let number = info[NSAppleScript.errorNumber] as? Int ?? 0
+        if number == expectedError { return (nil, message) }
+        // 같은 버전의 소스에서 어느 줄인지 찾을 수 있도록 오류 위치를 줄 번호로 바꿔 넣는다
+        var code = "\(op)/\(number)"
+        if let range = (info[NSAppleScript.errorRange] as? NSValue)?.rangeValue, range.location <= (source as NSString).length {
+            code += "/L\((source as NSString).substring(to: range.location).components(separatedBy: "\n").count)"
+        }
+        return (nil, unexpected(message, code: code))
     }
 }

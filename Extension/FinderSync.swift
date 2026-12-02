@@ -45,7 +45,14 @@ final class FinderSync: FIFinderSync {
         root.submenu = submenu
         let menu = NSMenu()
         menu.addItem(root)
+        menu.addItem(NSMenuItem(title: L("상위 폴더로 이동", "Go to Enclosing Folder"), action: #selector(goUp(_:)), keyEquivalent: ""))
         return menu
+    }
+
+    // 항목을 우클릭해도 그 항목이 아니라 지금 보고 있는 폴더(창)를 기준으로 올라간다
+    @objc private func goUp(_ sender: NSMenuItem) {
+        guard let target = FIFinderSyncController.default().targetedURL() else { return }
+        send("goUp", [URLQueryItem(name: "path", value: target.path)])
     }
 
     /// 빈 곳을 우클릭하면 지금 보고 있는 폴더, 항목을 우클릭하면 선택한 항목(파일이면 그 폴더)

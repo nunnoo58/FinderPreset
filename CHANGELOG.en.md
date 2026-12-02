@@ -4,6 +4,13 @@
 
 The app for each version is available on the [Releases](https://github.com/nunnoo58/FinderPreset/releases) page.
 
+## v1.4.0 (2026-12-02)
+
+- Added "Go to Enclosing Folder" to the right-click menu, which moves the window you are viewing to its parent folder
+- Added a progress window when applying to multiple folders. It shows progress and time remaining, and Cancel stops after the current folder
+- Changed the confirmation to appear when the estimated time exceeds 1 minute (10 seconds per folder, from 7 folders). It now also appears when applying to several selected folders
+- Added an error code and a "Report on GitHub" button for unexpected errors. The button opens a new issue page filled in with the app version, macOS version, and error message
+
 ## v1.3.0 (2026-11-23)
 
 - Added "Match Parent Folder" to the right-click menu, which makes the folder's view settings the same as its parent folder's

@@ -1,10 +1,11 @@
 import AppKit
+import os
 
 extension Notification.Name {
     static let presetsChanged = Notification.Name("FinderPresetsChanged")
 }
 
-/// Finder 확장이 보낸 요청(finderpresets://apply, matchParent, save)을 처리한다.
+/// Finder 확장이 보낸 요청(finderpresets://apply, matchParent, goUp, save)을 처리한다.
 /// Finder 조작에 필요한 권한(자동화, 기기 제어 및 데이터 접근)을 앱 하나만 받도록 확장은 요청만 보낸다.
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// ContentView가 나타날 때 SwiftUI의 openWindow를 넘겨준다
@@ -67,10 +68,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     case .success(let all): targets = all
                     case .failure(let error): return Dialogs.showError(error.message)
                     }
-                    // 폴더마다 창을 열고 닫아 오래 걸리므로 많으면 먼저 묻는다
-                    if targets.count > 20, !Dialogs.confirm(count: targets.count) { return }
                 }
-                if let error = FinderScript.apply(preset, to: targets) { Dialogs.showError(error) }
+                // 폴더마다 창을 열고 닫아 오래 걸리므로 1분이 넘을 것 같으면 먼저 묻는다
+                if targets.count * Dialogs.secondsPerFolder > 60, !Dialogs.confirm(count: targets.count) { return }
+                // 여러 폴더면 진행 창을 띄우고, 진행 상황을 알 수 있도록 폴더마다 따로 적용한다
+                let progress = targets.count > 1 ? ProgressPanel.show(total: targets.count) : nil
+                var failure: String?
+                for (done, target) in targets.enumerated() {
+                    if progress?.isCancelled == true { break }
+                    progress?.update(done: done)
+                    failure = FinderScript.apply(preset, to: [target])
+                    if failure != nil { break }
+                }
+                progress?.close()
+                if let failure { Dialogs.showError(failure) }
             }
 
         case "matchParent":
@@ -87,6 +98,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         return Dialogs.showError(error.message)
                     }
                 }
+            }
+
+        case "goUp":
+            guard let path = paths.first else { return }
+            run {
+                if let error = FinderScript.goUp(from: path) { Dialogs.showError(error) }
             }
 
         case "save":
@@ -174,13 +191,22 @@ enum Dialogs {
         }
     }
 
+    /// 보기 방식이 바뀌는 폴더는 두 번 적용해 폴더당 약 9.6초가 걸린다(2026-12-01 측정)
+    static let secondsPerFolder = 10
+
+    static func duration(_ seconds: Int) -> String {
+        let m = seconds / 60, s = seconds % 60
+        if m == 0 { return L("\(s)초", "\(s) sec") }
+        return s == 0 ? L("\(m)분", "\(m) min") : L("\(m)분 \(s)초", "\(m) min \(s) sec")
+    }
+
     static func confirm(count: Int) -> Bool {
         onMain {
             let alert = NSAlert()
-            let minutes = max(1, count * 3 / 60)
+            let time = duration(count * secondsPerFolder)
             alert.messageText = L("폴더 \(count)개에 적용할까요?", "Apply to \(count) folders?")
-            alert.informativeText = L("폴더마다 창을 열어 적용하므로 약 \(minutes)분 걸립니다. 그동안 Finder를 조작하지 마세요.",
-                                      "Each folder is opened in a window to apply the preset, so this takes about \(minutes) min. Don't use Finder in the meantime.")
+            alert.informativeText = L("폴더마다 창을 열어 적용하므로 약 \(time) 걸립니다. 그동안 Finder를 조작하지 마세요.",
+                                      "Each folder is opened in a window to apply the preset, so this takes about \(time). Don't use Finder in the meantime.")
             alert.addButton(withTitle: L("적용", "Apply"))
             alert.addButton(withTitle: L("취소", "Cancel"))
             bringToFront()
@@ -189,12 +215,120 @@ enum Dialogs {
     }
 
     static func showError(_ message: String) {
+        // 대화 상자를 닫은 뒤에도 문구를 확인할 수 있도록 시스템 로그에 남긴다
+        // NSLog는 통합 로그에 남지 않아 Logger로 남기고, 문구가 <private>로 가려지지 않도록 public으로 둔다
+        Logger(subsystem: "com.nunnoo.FinderPresets", category: "error").error("FinderPresets error: \(message, privacy: .public)")
         onMain {
             let alert = NSAlert()
             alert.messageText = L("Finder 프리셋 오류", "Finder Presets Error")
             alert.informativeText = message
+            alert.addButton(withTitle: L("확인", "OK"))
+            // 안내 문구로 낸 오류는 사용자가 해결할 수 있어, 예기치 않은 오류에만 보고 버튼을 둔다
+            if FinderScript.isUnexpected(message) { alert.addButton(withTitle: L("GitHub에 보고", "Report on GitHub")) }
             bringToFront()
-            alert.runModal()
+            if alert.runModal() == .alertSecondButtonReturn { reportOnGitHub(message) }
         }
+    }
+
+    /// 앱 버전, macOS 버전, 오류 문구를 채운 새 이슈 화면을 브라우저로 연다. 사용자가 확인하고 직접 제출한다.
+    static func reportOnGitHub(_ message: String) {
+        let info = Bundle.main.infoDictionary
+        let app = "\(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?"))"
+        let os = ProcessInfo.processInfo.operatingSystemVersionString
+        let body = L("""
+            ### 오류 문구
+            ```
+            \(message)
+            ```
+
+            ### 무엇을 하다가 났는지
+            (예: 우클릭 → 하위 폴더까지 적용, 폴더 약 30개)
+
+            ### 환경
+            - Finder 프리셋 \(app)
+            - macOS \(os)
+            """, """
+            ### Error message
+            ```
+            \(message)
+            ```
+
+            ### What you were doing
+            (e.g. right-click → Apply to Subfolders, about 30 folders)
+
+            ### Environment
+            - Finder Presets \(app)
+            - macOS \(os)
+            """)
+        var components = URLComponents(string: "https://github.com/nunnoo58/FinderPreset/issues/new")!
+        components.queryItems = [URLQueryItem(name: "title", value: L("오류: ", "Error: ") + (message.components(separatedBy: "\n").first ?? "").prefix(60)),
+                                 URLQueryItem(name: "body", value: body)]
+        if let url = components.url { NSWorkspace.shared.open(url) }
+    }
+}
+
+/// 여러 폴더에 적용하는 동안 띄우는 진행 창. 스크립트 큐에서 부르고, 화면은 메인 스레드에서 다룬다.
+final class ProgressPanel: NSObject {
+    private let total: Int
+    private let startedAt = Date()
+    private let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 360, height: 90),
+                                styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+    private let bar = NSProgressIndicator()
+    private let label = NSTextField(labelWithString: "")
+    private var cancelled = false
+
+    static func show(total: Int) -> ProgressPanel {
+        DispatchQueue.main.sync { ProgressPanel(total: total) }
+    }
+
+    private init(total: Int) {
+        self.total = total
+        super.init()
+        panel.title = L("Finder 프리셋", "Finder Presets")
+        panel.isReleasedWhenClosed = false
+        // 스크립트가 Finder를 맨 앞으로 가져와도 보이도록 띄워 두고, 앱이 비활성이어도 숨기지 않는다
+        panel.level = .floating
+        panel.hidesOnDeactivate = false
+
+        bar.isIndeterminate = false
+        bar.maxValue = Double(total)
+        bar.widthAnchor.constraint(equalToConstant: 240).isActive = true
+        let cancel = NSButton(title: L("취소", "Cancel"), target: self, action: #selector(cancelTapped(_:)))
+        let stack = NSStackView(views: [label, NSStackView(views: [bar, cancel])])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.edgeInsets = NSEdgeInsets(top: 16, left: 20, bottom: 16, right: 20)
+        panel.contentView = stack
+
+        render(done: 0)
+        panel.center()
+        panel.orderFrontRegardless()
+    }
+
+    var isCancelled: Bool { DispatchQueue.main.sync { cancelled } }
+
+    func update(done: Int) {
+        DispatchQueue.main.async { self.render(done: done) }
+    }
+
+    func close() {
+        DispatchQueue.main.sync { panel.close() }
+    }
+
+    private func render(done: Int) {
+        guard !cancelled else { return }
+        bar.doubleValue = Double(done)
+        // 처음에는 폴더당 10초로, 하나라도 끝나면 지금까지 걸린 시간으로 남은 시간을 어림한다
+        let perFolder = done == 0 ? Double(Dialogs.secondsPerFolder) : Date().timeIntervalSince(startedAt) / Double(done)
+        let remaining = Int((perFolder * Double(total - done) / 10).rounded(.up)) * 10
+        label.stringValue = L("폴더 \(done + 1)/\(total) 적용 중 · 남은 시간 약 \(Dialogs.duration(remaining))",
+                              "Applying folder \(done + 1) of \(total) · about \(Dialogs.duration(remaining)) left")
+    }
+
+    // 폴더를 적용하는 도중에 멈추면 Finder 창이 열린 채 남으므로 지금 폴더까지 마치고 멈춘다
+    @objc private func cancelTapped(_ sender: NSButton) {
+        cancelled = true
+        sender.isEnabled = false
+        label.stringValue = L("지금 폴더까지 적용하고 멈추는 중…", "Stopping after the current folder…")
     }
 }
